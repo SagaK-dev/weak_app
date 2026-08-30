@@ -1,0 +1,28 @@
+{
+  "expo": {
+    "name": "やわらか変換",
+    "slug": "weak-app",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "scheme": "weakapp",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.dev.weakapp",
+      "buildNumber": "1",
+      "infoPlist": {
+        "NSLocalNetworkUsageDescription": "Windows PC上のllama.cppサーバーへ接続して文章を変換するため、ローカルネットワークを使用します。",
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true
+        }
+      }
+    },
+    "plugins": [
+      "expo-dev-client"
+    ],
+    "extra": {
+      "author": "dev"
+    }
+  }
+}
