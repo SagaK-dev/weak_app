@@ -17,31 +17,71 @@ function getDefaultRate(): number {
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
-  serverHost: (process.env.EXPO_PUBLIC_LLAMA_HOST ?? '').trim(),
+  serverHost: normalizeHost(process.env.EXPO_PUBLIC_LLAMA_HOST ?? ''),
   serverPort: (process.env.EXPO_PUBLIC_LLAMA_PORT ?? '8080').trim() || '8080',
   speechRate: getDefaultRate(),
 };
 
-// ユーザーが http://192.168.x.x:8080 のように入力しても、ホスト部分だけを保存します。
+// http://192.168.x.x:8080/completion のような入力でもホスト名だけを保存します。
 export function normalizeHost(rawHost: string): string {
   return rawHost
     .trim()
     .replace(/^https?:\/\//i, '')
-    .replace(/\/.*$/, '')
-    .replace(/:\d+$/, '')
-    .trim();
+    .split('/')[0]
+    ?.replace(/:\d+$/, '')
+    .trim() ?? '';
+}
+
+function isValidIPv4(host: string): boolean {
+  const parts = host.split('.');
+  if (parts.length !== 4) {
+    return false;
+  }
+
+  return parts.every((part) => {
+    if (!/^\d{1,3}$/.test(part)) {
+      return false;
+    }
+    const value = Number(part);
+    return value >= 0 && value <= 255 && String(value) === String(Number(part));
+  });
+}
+
+// WindowsのIPv4アドレスを主用途としつつ、PC名や .local 名も許可します。
+export function isValidServerHost(rawHost: string): boolean {
+  const host = normalizeHost(rawHost);
+  if (!host || host.length > 253) {
+    return false;
+  }
+
+  if (isValidIPv4(host)) {
+    return true;
+  }
+
+  return /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(
+    host,
+  );
 }
 
 export function isValidPort(port: string): boolean {
   if (!/^\d+$/.test(port)) {
     return false;
   }
+
   const value = Number(port);
   return Number.isInteger(value) && value >= 1 && value <= 65535;
 }
 
+export function buildServerBaseUrl(host: string, port: string): string {
+  return `http://${normalizeHost(host)}:${port}`;
+}
+
 export function buildCompletionUrl(host: string, port: string): string {
-  return `http://${normalizeHost(host)}:${port}/completion`;
+  return `${buildServerBaseUrl(host, port)}/completion`;
+}
+
+export function buildHealthUrl(host: string, port: string): string {
+  return `${buildServerBaseUrl(host, port)}/health`;
 }
 
 export async function loadSettings(): Promise<AppSettings> {

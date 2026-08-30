@@ -6,7 +6,6 @@ import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -14,6 +13,7 @@ import {
   View,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
 import { ActionButton } from './src/components/ActionButton';
 import {
@@ -25,6 +25,7 @@ import {
   AppSettings,
   buildCompletionUrl,
   isValidPort,
+  isValidServerHost,
   loadSettings,
   normalizeHost,
   saveSettings,
@@ -32,6 +33,7 @@ import {
 import {
   LlamaClientError,
   requestPoliteRewrite,
+  testServerConnection,
 } from './src/lib/llama';
 
 type Screen = 'main' | 'settings';
@@ -52,7 +54,7 @@ function speakJapanese(text: string, rate: number, onError?: () => void) {
   });
 }
 
-export default function App() {
+function AppContent() {
   const [screen, setScreen] = useState<Screen>('main');
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [draftSettings, setDraftSettings] =
@@ -64,6 +66,9 @@ export default function App() {
   const [status, setStatus] = useState<AppStatus>('idle');
   const [errorMessage, setErrorMessage] = useState('');
   const [isConverting, setIsConverting] = useState(false);
+  const [isTestingConnection, setIsTestingConnection] = useState(false);
+  const [settingsError, setSettingsError] = useState('');
+  const [settingsNotice, setSettingsNotice] = useState('');
 
   useEffect(() => {
     let mounted = true;
@@ -147,17 +152,27 @@ export default function App() {
     });
   };
 
-  const updateSpeechRate = (value: number) => {
+  const updateSpeechRatePreview = (value: number) => {
+    setSettings((current) => ({ ...current, speechRate: value }));
+    setDraftSettings((current) => ({ ...current, speechRate: value }));
+  };
+
+  const persistSpeechRate = (value: number) => {
     const next = { ...settings, speechRate: value };
     setSettings(next);
     setDraftSettings(next);
 
-    // スライダー操作のたびに保存して、次回起動時も速度を維持します。
-    void saveSettings(next);
+    // ドラッグ完了時だけ保存し、連続したストレージ書き込みを避けます。
+    void saveSettings(next).catch(() => {
+      setStatus('error');
+      setErrorMessage('読み上げ速度を端末へ保存できませんでした。');
+    });
   };
 
   const openSettings = () => {
     setDraftSettings(settings);
+    setSettingsError('');
+    setSettingsNotice('');
     setScreen('settings');
   };
 
@@ -165,15 +180,15 @@ export default function App() {
     const host = normalizeHost(draftSettings.serverHost);
     const port = draftSettings.serverPort.trim();
 
-    if (!host) {
-      setStatus('error');
-      setErrorMessage('Windows PCのIPアドレスを入力してください。');
+    if (!isValidServerHost(host)) {
+      setSettingsError('Windows PCのIPアドレスまたはホスト名を正しく入力してください。');
+      setSettingsNotice('');
       return;
     }
 
     if (!isValidPort(port)) {
-      setStatus('error');
-      setErrorMessage('ポート番号は1〜65535の整数で入力してください。');
+      setSettingsError('ポート番号は1〜65535の整数で入力してください。');
+      setSettingsNotice('');
       return;
     }
 
@@ -188,12 +203,47 @@ export default function App() {
       setSettings(next);
       setDraftSettings(next);
       setErrorMessage('');
+      setSettingsError('');
+      setSettingsNotice('');
       setStatus('idle');
       setScreen('main');
     } catch {
-      setStatus('error');
-      setErrorMessage('設定を端末へ保存できませんでした。');
-      setScreen('main');
+      setSettingsError('設定を端末へ保存できませんでした。');
+      setSettingsNotice('');
+    }
+  };
+
+  const handleTestConnection = async () => {
+    const host = normalizeHost(draftSettings.serverHost);
+    const port = draftSettings.serverPort.trim();
+
+    if (!isValidServerHost(host)) {
+      setSettingsError('Windows PCのIPアドレスまたはホスト名を正しく入力してください。');
+      setSettingsNotice('');
+      return;
+    }
+
+    if (!isValidPort(port)) {
+      setSettingsError('ポート番号は1〜65535の整数で入力してください。');
+      setSettingsNotice('');
+      return;
+    }
+
+    setIsTestingConnection(true);
+    setSettingsError('');
+    setSettingsNotice('');
+
+    try {
+      await testServerConnection({ serverHost: host, serverPort: port });
+      setSettingsNotice('接続できました。llama.cppサーバーは応答しています。');
+    } catch (error) {
+      setSettingsError(
+        error instanceof LlamaClientError
+          ? error.message
+          : '接続確認中に予期しないエラーが発生しました。',
+      );
+    } finally {
+      setIsTestingConnection(false);
     }
   };
 
@@ -270,9 +320,33 @@ export default function App() {
                 iPhoneとWindows PCを同じLANに接続し、llama-serverを
                 --host 0.0.0.0 で起動してください。
               </Text>
+
+              <ActionButton
+                label="接続を確認"
+                loading={isTestingConnection}
+                onPress={handleTestConnection}
+                variant="secondary"
+              />
             </View>
 
-            <ActionButton label="設定を保存" onPress={handleSaveSettings} />
+            {settingsError ? (
+              <View style={styles.errorPanel}>
+                <Text style={styles.errorTitle}>設定を確認してください</Text>
+                <Text style={styles.errorText}>{settingsError}</Text>
+              </View>
+            ) : null}
+
+            {settingsNotice ? (
+              <View style={styles.successPanel}>
+                <Text style={styles.successText}>{settingsNotice}</Text>
+              </View>
+            ) : null}
+
+            <ActionButton
+              disabled={isTestingConnection}
+              label="設定を保存"
+              onPress={handleSaveSettings}
+            />
           </ScrollView>
         </KeyboardAvoidingView>
       </SafeAreaView>
@@ -384,7 +458,8 @@ export default function App() {
               disabled={isConverting}
               maximumValue={0.8}
               minimumValue={0.4}
-              onValueChange={updateSpeechRate}
+              onValueChange={updateSpeechRatePreview}
+              onSlidingComplete={persistSpeechRate}
               step={0.05}
               value={settings.speechRate}
             />
@@ -398,6 +473,14 @@ export default function App() {
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
+  );
+}
+
+export default function App() {
+  return (
+    <SafeAreaProvider>
+      <AppContent />
+    </SafeAreaProvider>
   );
 }
 
@@ -553,6 +636,19 @@ const styles = StyleSheet.create({
     color: '#315B7D',
     fontSize: 13,
     fontWeight: '600',
+  },
+  successPanel: {
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+    backgroundColor: '#ECFDF5',
+    padding: 12,
+  },
+  successText: {
+    color: '#166534',
+    fontSize: 13,
+    lineHeight: 19,
+    fontWeight: '700',
   },
   errorPanel: {
     borderRadius: 12,

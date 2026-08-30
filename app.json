@@ -11,6 +11,7 @@
       "supportsTablet": false,
       "bundleIdentifier": "com.dev.weakapp",
       "buildNumber": "1",
+      "deploymentTarget": "16.4",
       "infoPlist": {
         "NSLocalNetworkUsageDescription": "Windows PC上のllama.cppサーバーへ接続して文章を変換するため、ローカルネットワークを使用します。",
         "NSAppTransportSecurity": {
