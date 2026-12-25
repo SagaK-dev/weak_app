@@ -50,24 +50,27 @@ function validateConnectionSettings(serverHost: string, serverPort: string) {
   }
 }
 
-async function fetchWithTimeout(
+export async function fetchWithTimeout<T>(
   url: string,
   init: RequestInit,
   timeoutMs: number,
   timeoutMessage: string,
-): Promise<Response> {
+  consume: (response: Response) => Promise<T>,
+): Promise<T> {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    return await fetch(url, {
+    const response = await fetch(url, {
       ...init,
       signal: controller.signal,
     });
+    return await consume(response);
   } catch (error) {
-    if (error instanceof Error && error.name === 'AbortError') {
+    if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) {
       throw new LlamaClientError('timeout', timeoutMessage);
     }
+    if (error instanceof LlamaClientError) throw error;
 
     throw new LlamaClientError(
       'network',
@@ -87,6 +90,9 @@ function buildPrompt(userText: string): string {
 }
 
 function extractText(data: CompletionResponse): string {
+  if (!data || typeof data !== 'object') {
+    throw new LlamaClientError('invalid_response', 'サーバーから有効な変換結果を取得できませんでした。');
+  }
   const candidates = [data.content, data.completion, data.choices?.[0]?.text];
 
   const content = candidates.find(
@@ -102,10 +108,9 @@ function extractText(data: CompletionResponse): string {
   }
 
   // モデルが役割名を返した場合のみ除去します。
-  return content
-    .trim()
-    .replace(/^assistant\s*[:：]\s*/i, '')
-    .trim();
+  const result = content.trim().replace(/^assistant\s*[:：]\s*/i, '').trim();
+  if (!result) throw new LlamaClientError('invalid_response', 'サーバーから有効な変換結果を取得できませんでした。');
+  return result;
 }
 
 function throwForHttpStatus(response: Response): never {
@@ -136,7 +141,7 @@ export async function testServerConnection(params: {
   const { serverHost, serverPort } = params;
   validateConnectionSettings(serverHost, serverPort);
 
-  const response = await fetchWithTimeout(
+  await fetchWithTimeout(
     buildHealthUrl(serverHost, serverPort),
     {
       method: 'GET',
@@ -144,11 +149,8 @@ export async function testServerConnection(params: {
     },
     HEALTH_TIMEOUT_MS,
     '5秒以内にサーバーへ接続できませんでした。IPアドレス、ポート、Windowsファイアウォールを確認してください。',
+    async (response) => { if (!response.ok) throwForHttpStatus(response); },
   );
-
-  if (!response.ok) {
-    throwForHttpStatus(response);
-  }
 }
 
 export async function requestPoliteRewrite(params: {
@@ -159,7 +161,7 @@ export async function requestPoliteRewrite(params: {
   const { serverHost, serverPort, inputText } = params;
   validateConnectionSettings(serverHost, serverPort);
 
-  const response = await fetchWithTimeout(
+  return fetchWithTimeout(
     buildCompletionUrl(serverHost, serverPort),
     {
       method: 'POST',
@@ -178,21 +180,17 @@ export async function requestPoliteRewrite(params: {
     },
     COMPLETION_TIMEOUT_MS,
     '60秒以内に応答がありませんでした。PC側の負荷を確認して、もう一度お試しください。',
+    async (response) => {
+      if (!response.ok) throwForHttpStatus(response);
+      let data: CompletionResponse;
+      try {
+        data = (await response.json()) as CompletionResponse;
+      } catch (error) {
+        // Let the outer timeout classifier handle errors from aborting body reads.
+        if (error instanceof Error && error.name === 'AbortError') throw error;
+        throw new LlamaClientError('invalid_response', 'サーバー応答をJSONとして読み取れませんでした。');
+      }
+      return extractText(data);
+    },
   );
-
-  if (!response.ok) {
-    throwForHttpStatus(response);
-  }
-
-  let data: CompletionResponse;
-  try {
-    data = (await response.json()) as CompletionResponse;
-  } catch {
-    throw new LlamaClientError(
-      'invalid_response',
-      'サーバー応答をJSONとして読み取れませんでした。',
-    );
-  }
-
-  return extractText(data);
 }

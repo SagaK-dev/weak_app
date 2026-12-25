@@ -43,7 +43,7 @@ function isValidIPv4(host: string): boolean {
       return false;
     }
     const value = Number(part);
-    return value >= 0 && value <= 255 && String(value) === String(Number(part));
+    return value >= 0 && value <= 255 && String(value) === part;
   });
 }
 
@@ -58,6 +58,8 @@ export function isValidServerHost(rawHost: string): boolean {
     return true;
   }
 
+  // A numeric dotted host must be a well-formed IPv4 address, not a DNS name.
+  if (/^[\d.]+$/.test(host)) return false;
   return /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(
     host,
   );
